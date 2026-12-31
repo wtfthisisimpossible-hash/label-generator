@@ -296,7 +296,7 @@ aside{display:flex;flex-direction:column;gap:14px;min-height:0}
     <div class="card tools">
       <details class="help">
         <summary>操作說明</summary>
-        <div class="hint">選取一張貼紙後，點擊右側空格即可貼上；也可以直接把貼紙拖曳到格子。點擊已貼的格子可選取（Ctrl 逐一加選，Shift 連選兩次點擊之間的格子，或在畫布外空白處框選），再用上方「對齊」和「貼紙大小」調整。每張貼紙可勾選「加上編號」，依畫布上的格號順序編號，起始編號可自行設定。調整「貼上數量」會即時在畫布增減該貼紙：增加時從該貼紙已貼的第一格開始往後依序填入空格，減少時從最後一格開始移除。</div>
+        <div class="hint">選取一張貼紙後，點擊右側空格即可貼上；也可以直接把貼紙拖曳到格子。點擊已貼的格子可選取（Ctrl 逐一加選，Shift 連選兩次點擊之間的格子，或在畫布外空白處框選），再用上方「對齊」「旋轉」和「貼紙大小」調整。旋轉每按一次轉 90°，只轉圖片，編號維持原位。每張貼紙可勾選「加上編號」，依畫布上的格號順序編號，起始編號可自行設定。調整「貼上數量」會即時在畫布增減該貼紙：增加時從該貼紙已貼的第一格開始往後依序填入空格，減少時從最後一格開始移除。</div>
       </details>
       <div class="row">
         <button class="btn" id="btnFillSel" disabled>選取的貼紙填滿空格</button>
@@ -325,6 +325,12 @@ aside{display:flex;flex-direction:column;gap:14px;min-height:0}
         </span>
         <button class="btn" id="btnSelAll" type="button" style="padding:3px 10px">全選</button>
         <span class="info" id="selInfo"></span>
+      </span>
+      <span class="seg" id="rotSeg">旋轉
+        <span class="group">
+          <button type="button" data-r="-90" disabled>↺ 左轉 90°</button>
+          <button type="button" data-r="90" disabled>↻ 右轉 90°</button>
+        </span>
       </span>
       <span class="seg" id="scaleSeg">貼紙大小
         <input type="range" id="scaleRange" min="10" max="200" step="5" value="100" title="等比例縮放；超過 100% 的部分會被格子裁切">
@@ -386,6 +392,7 @@ let images = [];            // {id,name,url,img,w,h,qty}
 let cells = [];             // 每格存 image id 或 null
 let aligns = [];            // 每格水平對齊：left / center / right（僅「完整顯示」有效）
 let scales = [];            // 每格貼紙大小（%，100 = 剛好放進格子，等比例）
+let rots = [];              // 每格旋轉角度（0 / 90 / 180 / 270，順時針）
 let selCells = new Set();   // 已選取的格子
 let anchorIdx = null;       // Shift 範圍選取的起點（上一次點擊的格子）
 let selectedId = null;
@@ -594,6 +601,7 @@ function buildSheet(){
   cells = new Array(total()).fill(null);
   aligns = new Array(total()).fill('center');
   scales = new Array(total()).fill(100);
+  rots = new Array(total()).fill(0);
   selCells.clear();
   anchorIdx = null;
   for(let r = 0; r < s.rows; r++){
@@ -624,6 +632,7 @@ function buildSheet(){
             const t = cells[idx]; cells[idx] = cells[from]; cells[from] = t;
             const a = aligns[idx]; aligns[idx] = aligns[from]; aligns[from] = a;
             const sc = scales[idx]; scales[idx] = scales[from]; scales[from] = sc;
+            const ro = rots[idx]; rots[idx] = rots[from]; rots[from] = ro;
             selCells.clear();
           }
         }
@@ -637,17 +646,25 @@ function buildSheet(){
 
 /* 完整顯示：依格子尺寸（mm）、貼紙比例、大小與對齊算出圖片位置；其他模式維持 100% 填格 */
 function layoutImg(img, it, idx){
-  if($('fitSel').value !== 'contain'){ img.style.objectPosition = 'center center'; return; }
+  const contain = $('fitSel').value === 'contain', rot = rots[idx], turned = rot % 180 !== 0;
+  if(!contain && !rot){ img.style.objectPosition = 'center center'; return; }
   const sp = spec();
-  const k = Math.min(sp.cellW / it.w, sp.cellH / it.h) * scales[idx] / 100;
-  const w = it.w * k, h = it.h * k, a = aligns[idx];
-  const left = a === 'left' ? 0 : a === 'right' ? sp.cellW - w : (sp.cellW - w) / 2;
-  const top = (sp.cellH - h) / 2;
+  let w = sp.cellW, h = sp.cellH, left = 0, top = 0;     // 圖片「旋轉後」在格子內佔的範圍
+  if(contain){
+    const rw = turned ? it.h : it.w, rh = turned ? it.w : it.h;
+    const k = Math.min(sp.cellW / rw, sp.cellH / rh) * scales[idx] / 100, a = aligns[idx];
+    w = rw * k; h = rh * k;
+    left = a === 'left' ? 0 : a === 'right' ? sp.cellW - w : (sp.cellW - w) / 2;
+    top = (sp.cellH - h) / 2;
+  }
+  // 旋轉是繞圖片中心，所以元素本身用「旋轉前」的寬高，中心對齊上面算出的範圍
+  const ew = turned ? h : w, eh = turned ? w : h;
   img.style.position = 'absolute';
-  img.style.width  = 'calc(var(--mm) * ' + w + ')';
-  img.style.height = 'calc(var(--mm) * ' + h + ')';
-  img.style.left   = 'calc(var(--mm) * ' + left + ')';
-  img.style.top    = 'calc(var(--mm) * ' + top + ')';
+  img.style.width  = 'calc(var(--mm) * ' + ew + ')';
+  img.style.height = 'calc(var(--mm) * ' + eh + ')';
+  img.style.left   = 'calc(var(--mm) * ' + (left + (w - ew) / 2) + ')';
+  img.style.top    = 'calc(var(--mm) * ' + (top + (h - eh) / 2) + ')';
+  img.style.transform = 'rotate(' + rot + 'deg)';
 }
 
 function makeSeq(it, n){
@@ -682,6 +699,7 @@ function renderCells(){
       cells[idx] = null;
       aligns[idx] = 'center';
       scales[idx] = 100;
+      rots[idx] = 0;
       selCells.delete(idx);
       el.className = 'cell';
       el.draggable = false;
@@ -734,7 +752,8 @@ function updateAlignUI(){
     b.title = contain ? '' : '只有「完整顯示」可以調整對齊';
   });
   $('btnSelAll').disabled = !cells.some(Boolean);
-  $('selInfo').textContent = n ? '已選 ' + n + ' 格' + (contain ? '' : '（僅完整顯示可調整）') : '';
+  $('selInfo').textContent = n ? '已選 ' + n + ' 格' + (contain ? '' : '（對齊與大小僅完整顯示可調整）') : '';
+  document.querySelectorAll('#rotSeg button').forEach(b => { b.disabled = n === 0; b.title = n ? '' : '請先點選畫布上的貼紙'; });
   const sv = new Set([...selCells].map(i => scales[i]));
   const can = contain && n > 0;
   ['scaleRange','scaleNum','btnScaleReset'].forEach(id => { $(id).disabled = !can; });
@@ -746,6 +765,10 @@ function updateAlignUI(){
 }
 document.querySelectorAll('#alignSeg .group button').forEach(b => b.addEventListener('click', () => {
   selCells.forEach(i => { aligns[i] = b.dataset.a; });
+  renderCells();
+}));
+document.querySelectorAll('#rotSeg button').forEach(b => b.addEventListener('click', () => {
+  selCells.forEach(i => { rots[i] = (rots[i] + +b.dataset.r + 360) % 360; });
   renderCells();
 }));
 function applyScale(v){
@@ -879,15 +902,18 @@ specSel.addEventListener('change', () => {
 /* ===== 列印（A4 直式，600dpi） ===== */
 const PRINT_DPI = 600;
 
-function drawFit(ctx, img, x, y, w, h, mode, align, scale){
-  const iw = img.naturalWidth, ih = img.naturalHeight;
-  const k = mode === 'cover' ? Math.max(w / iw, h / ih) : Math.min(w / iw, h / ih) * (scale || 100) / 100;
-  const dw = iw * k, dh = ih * k;
+function drawFit(ctx, img, x, y, w, h, mode, align, scale, rot){
+  const iw = img.naturalWidth, ih = img.naturalHeight, turned = rot % 180 !== 0;
+  const rw = turned ? ih : iw, rh = turned ? iw : ih;      // 旋轉後的寬高
+  const k = mode === 'cover' ? Math.max(w / rw, h / rh) : Math.min(w / rw, h / rh) * (scale || 100) / 100;
+  const dw = rw * k, dh = rh * k;
   let dx = (w - dw) / 2;
   if(mode === 'contain'){ if(align === 'left') dx = 0; else if(align === 'right') dx = w - dw; }
   ctx.save();
   ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
-  ctx.drawImage(img, x + dx, y + (h - dh) / 2, dw, dh);
+  ctx.translate(x + dx + dw / 2, y + h / 2);
+  ctx.rotate(rot * Math.PI / 180);
+  ctx.drawImage(img, -iw * k / 2, -ih * k / 2, iw * k, ih * k);
   ctx.restore();
 }
 
@@ -907,7 +933,7 @@ function renderPage(dpi){
     const c = idx % s.cols, r = Math.floor(idx / s.cols);
     drawFit(ctx, it.img,
       (s.offsetX + c * s.cellW) * pxPerMm, (s.offsetY + r * s.cellH) * pxPerMm,
-      s.cellW * pxPerMm, s.cellH * pxPerMm, mode, aligns[idx], scales[idx]);
+      s.cellW * pxPerMm, s.cellH * pxPerMm, mode, aligns[idx], scales[idx], rots[idx]);
     if(it.num && it.num.on){                         // 編號：靠右、靠上，距格子右緣／上緣各留邊距
       ctx.save();
       ctx.fillStyle = '#000'; ctx.textAlign = 'right'; ctx.textBaseline = 'top';
